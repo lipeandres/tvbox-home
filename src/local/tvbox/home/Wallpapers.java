@@ -65,14 +65,14 @@ class Wallpapers {
         return BitmapFactory.decodeFile(f.getPath(), o);
     }
 
-    private static String readUrl(String u) throws IOException {
+    static String readUrl(String u) throws IOException {
         HttpURLConnection c = open(u);
         try (InputStream in = c.getInputStream(); ByteArrayOutputStream b = new ByteArrayOutputStream()) {
             copy(in, b); return b.toString("UTF-8");
         } finally { c.disconnect(); }
     }
 
-    private static void download(String u, File to) throws IOException {
+    static void download(String u, File to) throws IOException {
         HttpURLConnection c = open(u);
         try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(to)) { copy(in, out); }
         finally { c.disconnect(); }

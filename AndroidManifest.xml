@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.tvbox.home">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.tvbox.home" android:versionCode="3" android:versionName="3">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="35"/>
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application android:label="Home" android:icon="@drawable/icon" android:banner="@drawable/icon">
         <activity android:name=".Home" android:exported="true" android:launchMode="singleTask"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
@@ -22,5 +24,6 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
             </intent-filter>
         </activity>
+        <receiver android:name=".UpdateReceiver" android:exported="false"/>
     </application>
 </manifest>

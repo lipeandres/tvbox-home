@@ -49,8 +49,13 @@ public class Home extends Activity {
     ImageView bgBottom, bgTop;
     TextView captionView, hintView;
     View settingsBtn;
+    TextView usbBtn, updBtn;
+    Updater.Release pending;   // newer release found, or null
+    boolean updating;
     String moving;   // package currently being moved (move mode), or null
-    GridLayout gridStream, gridUtils;
+    GridLayout gridStream, gridUtils, gridHidden;
+    TextView hiddenBtn, headingHidden;
+    boolean hiddenOpen;   // Hidden section visible
     List<String> stream = new ArrayList<>(), utils = new ArrayList<>(), hidden = new ArrayList<>();
     Map<String, Item> items = new HashMap<>();
 
@@ -88,6 +93,7 @@ public class Home extends Activity {
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         readExtras(i);
+        if (hiddenOpen) toggleHidden();
         // Home pressed while already home: go back to the top.
         ScrollView sv = (ScrollView) findViewById(1);
         if (sv != null) sv.smoothScrollTo(0, 0);
@@ -101,6 +107,8 @@ public class Home extends Activity {
     @Override protected void onResume() {
         super.onResume();
         refresh(null);
+        refreshUsb(); refreshUpdate();
+        if (System.currentTimeMillis() - prefs.getLong("upd_checked", 0) > 6 * 3600 * 1000L) checkUpdate(false);
         pics = Wallpapers.list(this);
         if (picIdx < 0) nextPicture();
         ui.removeCallbacks(rotate);
@@ -167,6 +175,8 @@ public class Home extends Activity {
         gridStream = grid(); col.addView(gridStream);
         col.addView(heading("Utilities"));
         gridUtils = grid(); col.addView(gridUtils);
+        headingHidden = heading("Hidden"); headingHidden.setVisibility(View.GONE); col.addView(headingHidden);
+        gridHidden = grid(); gridHidden.setVisibility(View.GONE); col.addView(gridHidden);
 
         sv.addView(col, new FrameLayout.LayoutParams(-1, -2));
         root.addView(sv, new FrameLayout.LayoutParams(-1, -1));
@@ -175,8 +185,25 @@ public class Home extends Activity {
         captionView.setTextColor(0x99FFFFFF); captionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         captionView.setSingleLine(true); captionView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.START);
-        cp.leftMargin = p; cp.rightMargin = p; cp.bottomMargin = dp(14);
+        cp.leftMargin = p + dp(180); cp.rightMargin = p + dp(300); cp.bottomMargin = dp(14);
         root.addView(captionView, cp);
+
+        // Bottom-right: USB debugging switch and self-update.
+        LinearLayout pills = new LinearLayout(this);
+        pills.setOrientation(LinearLayout.HORIZONTAL);
+        usbBtn = pill(this::toggleUsb);
+        updBtn = pill(this::updateClicked);
+        pills.addView(usbBtn); pills.addView(updBtn);
+        FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        pl.rightMargin = dp(24); pl.bottomMargin = dp(8);
+        root.addView(pills, pl);
+        hiddenBtn = pill(this::toggleHidden);
+        FrameLayout.LayoutParams hbl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        hbl.leftMargin = p - dp(10); hbl.bottomMargin = dp(8);
+        root.addView(hiddenBtn, hbl);
+        settingsBtn.setId(View.generateViewId());
+        hiddenBtn.setNextFocusUpId(settingsBtn.getId());
+        usbBtn.setNextFocusUpId(settingsBtn.getId()); updBtn.setNextFocusUpId(settingsBtn.getId());
 
         hintView = new TextView(this);
         hintView.setTextColor(Color.WHITE); hintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -219,6 +246,110 @@ public class Home extends Activity {
         return f;
     }
 
+    TextView pill(final Runnable click) {
+        final TextView t = new TextView(this);
+        t.setTextColor(Color.WHITE); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setGravity(Gravity.CENTER); t.setSingleLine(true);
+        t.setPadding(dp(14), dp(6), dp(14), dp(6));
+        t.setFocusable(true); t.setClickable(true);
+        final GradientDrawable ring = new GradientDrawable();
+        ring.setCornerRadius(dp(16)); ring.setStroke(dp(2), Color.WHITE);
+        t.setOnFocusChangeListener((v, focus) -> {
+            v.animate().scaleX(focus ? 1.1f : 1f).scaleY(focus ? 1.1f : 1f).setDuration(120).start();
+            v.setForeground(focus ? ring : null);
+        });
+        t.setOnClickListener(v -> click.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.leftMargin = dp(10);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    void setPill(TextView t, String text, int color) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color); bg.setCornerRadius(dp(16));
+        t.setBackground(bg); t.setText(text);
+    }
+
+    // ------------------------------------------------------- USB debugging
+
+    boolean usbOn() { return Settings.Global.getInt(getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 1; }
+
+    void refreshUsb() {
+        boolean on = usbOn();
+        setPill(usbBtn, on ? "USB debug: ON" : "USB debug: OFF", on ? 0xCCB3402F : 0x99333D47);
+    }
+
+    void toggleUsb() {
+        boolean to = !usbOn();
+        try {
+            Settings.Global.putInt(getContentResolver(), Settings.Global.ADB_ENABLED, to ? 1 : 0);
+            try { Settings.Global.putInt(getContentResolver(), "adb_wifi_enabled", to ? 1 : 0); } catch (Exception e) { /* optional */ }
+            Toast.makeText(this, "USB debugging " + (to ? "ON (DGO will not run)" : "OFF"), Toast.LENGTH_SHORT).show();
+        } catch (SecurityException e) {
+            Toast.makeText(this, "One-time setup from a computer: adb shell pm grant " + getPackageName()
+                + " android.permission.WRITE_SECURE_SETTINGS", Toast.LENGTH_LONG).show();
+            openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
+        }
+        refreshUsb();
+    }
+
+    // ------------------------------------------------------------ update
+
+    void refreshUpdate() {
+        String v = "v" + Updater.currentName(this);
+        if (updating) setPill(updBtn, "Updating\u2026", 0x99333D47);
+        else if (pending != null) setPill(updBtn, "Update \u2192 " + pending.name, 0xCC1B6FA8);
+        else setPill(updBtn, "Update (" + v + ")", 0x99333D47);
+    }
+
+    void checkUpdate(final boolean userAsked) {
+        if (updating) return;
+        new Thread(() -> {
+            final Updater.Release r = Updater.latest();
+            ui.post(() -> {
+                if (r != null) prefs.edit().putLong("upd_checked", System.currentTimeMillis()).apply();
+                pending = (r != null && r.code > Updater.current(this)) ? r : null;
+                refreshUpdate();
+                if (!userAsked) return;
+                if (r == null) Toast.makeText(this, "Cannot reach GitHub", Toast.LENGTH_SHORT).show();
+                else if (pending == null) Toast.makeText(this, "Up to date (" + r.name + ")", Toast.LENGTH_SHORT).show();
+                else confirmUpdate();
+            });
+        }).start();
+    }
+
+    void updateClicked() {
+        if (pending != null) confirmUpdate(); else checkUpdate(true);
+    }
+
+    void confirmUpdate() {
+        final Updater.Release r = pending;
+        new AlertDialog.Builder(this).setTitle("Install " + r.name + "?")
+            .setMessage("Current: v" + Updater.currentName(this))
+            .setPositiveButton("Install", (d, w) -> startInstall(r))
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    void startInstall(final Updater.Release r) {
+        if (!pm.canRequestPackageInstalls()) {
+            Toast.makeText(this, "Allow installs for Home, go back, then press Update again", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        updating = true; refreshUpdate();
+        Toast.makeText(this, "Downloading " + r.name + "\u2026", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String err = null;
+            try { Updater.install(this, r); } catch (Exception e) { err = String.valueOf(e.getMessage()); }
+            final String fe = err;
+            ui.post(() -> {
+                updating = false; refreshUpdate();
+                if (fe != null) Toast.makeText(this, "Update failed: " + fe, Toast.LENGTH_LONG).show();
+            });
+        }).start();
+    }
+
     void openSettings(String action) {
         try { startActivity(new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
         catch (Exception e) { Toast.makeText(this, "Cannot open settings", Toast.LENGTH_SHORT).show(); }
@@ -230,10 +361,8 @@ public class Home extends Activity {
         try { googleOn = pm.getApplicationInfo("com.google.android.tvlauncher", 0).enabled; }
         catch (Exception e) { googleOn = false; }
         final boolean gOn = googleOn;
-        final String[] opts = {gOn ? "Google TV home is the default (Mac: tvbox-home-switch custom)" : "Switch to Google TV home",
-            "Show hidden apps (" + hidden.size() + ")"};
+        final String[] opts = {gOn ? "Google TV home is the default (Mac: tvbox-home-switch custom)" : "Switch to Google TV home"};
         new AlertDialog.Builder(this).setTitle("Home").setItems(opts, (d, w) -> {
-            if (w == 1) { showHidden(); return; }
             if (gOn) return;
             Toast.makeText(this, "Choose Enable, then Accept, then press Home. To open this launcher again, use Custom Home in the app list.",
                 Toast.LENGTH_LONG).show();
@@ -363,18 +492,11 @@ public class Home extends Activity {
         for (String pkg : items.keySet()) {
             if (stream.contains(pkg) || utils.contains(pkg) || hidden.contains(pkg)) continue;
             if (hd.contains(pkg)) hidden.add(pkg);
-            else if (sd.contains(pkg)) stream.add(pkg);
+            else if (sd.contains(pkg)) insertByDefault(pkg, sd);
             else utils.add(pkg);
         }
-        // New streaming apps keep the default order.
-        Collections.sort(stream, (a, b) -> {
-            int x = sd.indexOf(a), y = sd.indexOf(b);
-            if (x < 0 || y < 0) return 0;
-            return x - y;
-        });
         save();
-        fill(gridStream, stream);
-        fill(gridUtils, utils);
+        fillAll();
         if (focusPkg != null) focus(focusPkg);
     }
 
@@ -383,22 +505,62 @@ public class Home extends Activity {
         for (String p : pkgs) g.addView(card(items.get(p)));
     }
 
+    /** A new default streaming app goes after the last present app that precedes it in the default order. */
+    void insertByDefault(String pkg, List<String> sd) {
+        int mine = sd.indexOf(pkg), at = 0;
+        for (int i = 0; i < stream.size(); i++) {
+            int d = sd.indexOf(stream.get(i));
+            if (d >= 0 && d < mine) at = i + 1;
+        }
+        stream.add(at, pkg);
+    }
+
+    void fillAll() {
+        fill(gridStream, stream);
+        fill(gridUtils, utils);
+        if (hiddenOpen) {
+            fill(gridHidden, hidden);
+            for (int i = 0; i < gridHidden.getChildCount(); i++) gridHidden.getChildAt(i).setAlpha(0.7f);
+        }
+        setPill(hiddenBtn, "Hidden apps (" + hidden.size() + ")", hiddenOpen ? 0xCC1B6FA8 : 0x99333D47);
+    }
+
+    void toggleHidden() {
+        hiddenOpen = !hiddenOpen;
+        int vis = hiddenOpen ? View.VISIBLE : View.GONE;
+        headingHidden.setVisibility(vis); gridHidden.setVisibility(vis);
+        if (!hiddenOpen) gridHidden.removeAllViews();
+        fillAll();
+        if (hiddenOpen) {
+            if (hidden.isEmpty()) Toast.makeText(this, "No hidden apps", Toast.LENGTH_SHORT).show();
+            else focus(hidden.get(0));
+        }
+    }
+
     void focus(final String pkg) {
         ui.post(() -> {
             View v = gridStream.findViewWithTag(pkg);
             if (v == null) v = gridUtils.findViewWithTag(pkg);
+            if (v == null) v = gridHidden.findViewWithTag(pkg);
             if (v == null) v = settingsBtn;
             v.requestFocus();
         });
     }
 
     void menu(final Item it) {
+        if (hidden.contains(it.pkg)) {
+            new AlertDialog.Builder(this).setTitle(it.label).setItems(new String[]{"Unhide", "App info"}, (d, which) -> {
+                if (which == 0) { hidden.remove(it.pkg); utils.add(it.pkg); save(); fillAll(); focus(it.pkg); }
+                else startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + it.pkg)));
+            }).show();
+            return;
+        }
         final String[] opts = {"Move", "Hide", "App info"};
         new AlertDialog.Builder(this).setTitle(it.label).setItems(opts, (d, which) -> {
             switch (which) {
                 case 0: startMove(it); return;
                 case 1: stream.remove(it.pkg); utils.remove(it.pkg); hidden.add(it.pkg);
-                        save(); fill(gridStream, stream); fill(gridUtils, utils);
+                        save(); fillAll();
                         settingsBtn.requestFocus(); return;
                 case 2: startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.parse("package:" + it.pkg)));
@@ -412,7 +574,7 @@ public class Home extends Activity {
         moving = it.pkg;
         hintView.setText("Moving " + it.label + "   \u2190 \u2191 \u2193 \u2192 move   OK to finish");
         hintView.setVisibility(View.VISIBLE);
-        fill(gridStream, stream); fill(gridUtils, utils);
+        fillAll();
         focus(moving);
     }
 
@@ -421,7 +583,7 @@ public class Home extends Activity {
         String m = moving;
         moving = null;
         hintView.setVisibility(View.GONE);
-        save(); fill(gridStream, stream); fill(gridUtils, utils);
+        save(); fillAll();
         focus(m);
     }
 
@@ -454,7 +616,7 @@ public class Home extends Activity {
                 }
                 break;
         }
-        save(); fill(gridStream, stream); fill(gridUtils, utils);
+        save(); fillAll();
         focus(moving);
     }
 
@@ -473,17 +635,6 @@ public class Home extends Activity {
             }
         }
         return super.dispatchKeyEvent(e);
-    }
-
-    void showHidden() {
-        if (hidden.isEmpty()) { Toast.makeText(this, "No hidden apps", Toast.LENGTH_SHORT).show(); return; }
-        final String[] pk = hidden.toArray(new String[0]);
-        String[] names = new String[pk.length];
-        for (int i = 0; i < pk.length; i++) names[i] = items.get(pk[i]).label + "  (" + pk[i] + ")";
-        new AlertDialog.Builder(this).setTitle("Show app (adds to Utilities)")
-            .setItems(names, (d, w) -> {
-                hidden.remove(pk[w]); utils.add(pk[w]); save(); refresh(pk[w]);
-            }).show();
     }
 
     // ------------------------------------------------------- wallpapers
