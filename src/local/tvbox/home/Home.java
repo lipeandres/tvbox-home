@@ -299,7 +299,7 @@ public class Home extends Activity {
 
     void refreshUsb() {
         boolean on = usbOn();
-        setPill(usbBtn, on ? "USB debug: ON" : "USB debug: OFF", on ? 0xCCB3402F : 0x99333D47);
+        setPill(usbBtn, on ? "USB debug: ON" : "USB debug: OFF", on ? 0xCC00838F : 0x99333D47);
     }
 
     /** Needs WRITE_SECURE_SETTINGS. */
