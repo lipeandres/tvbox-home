@@ -6,9 +6,17 @@ import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.widget.Toast;
 
-/** Receives PackageInstaller status: shows the system confirm dialog, or reports a failure. */
+/** PackageInstaller status (confirm dialog or failure), and restoring the default home after an update. */
 public class UpdateReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
+        // While the app is being replaced there is no custom home, and the box can fall back to Google TV.
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())) {
+            if (HomeFixer.wanted(c) && !HomeFixer.isDefault(c)) {
+                PendingResult r = goAsync();
+                HomeFixer.makeDefault(c, r::finish);
+            }
+            return;
+        }
         int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, -1);
         if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);

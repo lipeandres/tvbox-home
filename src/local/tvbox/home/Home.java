@@ -37,6 +37,9 @@ public class Home extends Activity {
         "com.charon.rocketfly", "com.liajt.appstore", "com.liajt.setkey", "com.rockchip.wfd",
         "com.android.gallery3d", "com.example.hlauncher", "com.fel.devopts"};
 
+    /** Apps that refuse to run with USB debugging on: it is off while they are open, back on afterwards. */
+    static final String[] NO_ADB_APPS = {"com.directv.dtvlatam"};
+
     static class Item { String pkg; String label; Drawable art; boolean banner; }
 
     final Handler ui = new Handler(Looper.getMainLooper());
@@ -49,7 +52,7 @@ public class Home extends Activity {
     ImageView bgBottom, bgTop;
     TextView captionView, hintView;
     View settingsBtn;
-    TextView usbBtn, updBtn;
+    TextView usbBtn, updBtn, fixBtn;
     Updater.Release pending;   // newer release found, or null
     boolean updating;
     String moving;   // package currently being moved (move mode), or null
@@ -65,6 +68,14 @@ public class Home extends Activity {
 
     final Runnable rotate = new Runnable() {
         @Override public void run() { nextPicture(); ui.postDelayed(this, rotateMs); }
+    };
+
+    /** Delayed, so a momentary return here while the app is starting does not turn debugging on under it. */
+    final Runnable restoreAdb = () -> {
+        if (!prefs.getBoolean("adb_restore", false)) return;
+        prefs.edit().remove("adb_restore").apply();
+        try { setAdb(true); } catch (SecurityException e) { /* grant removed */ }
+        refreshUsb();
     };
 
     final BroadcastReceiver pkgChange = new BroadcastReceiver() {
@@ -107,17 +118,19 @@ public class Home extends Activity {
     @Override protected void onResume() {
         super.onResume();
         refresh(null);
-        refreshUsb(); refreshUpdate();
+        refreshUsb(); refreshUpdate(); refreshDefault();
         if (System.currentTimeMillis() - prefs.getLong("upd_checked", 0) > 6 * 3600 * 1000L) checkUpdate(false);
         pics = Wallpapers.list(this);
         if (picIdx < 0) nextPicture();
         ui.removeCallbacks(rotate);
         ui.postDelayed(rotate, rotateMs);
+        ui.removeCallbacks(restoreAdb);
+        ui.postDelayed(restoreAdb, 1500);
         long last = prefs.getLong("fetched", 0);
         if (pics.isEmpty() || System.currentTimeMillis() - last > REFETCH_MS) fetchPictures();
     }
 
-    @Override protected void onPause() { super.onPause(); ui.removeCallbacks(rotate); endMove(); }
+    @Override protected void onPause() { super.onPause(); ui.removeCallbacks(rotate); ui.removeCallbacks(restoreAdb); endMove(); }
     @Override protected void onDestroy() { super.onDestroy(); unregisterReceiver(pkgChange); }
     @Override public void onBackPressed() { /* we are home: ignore */ }
 
@@ -185,15 +198,16 @@ public class Home extends Activity {
         captionView.setTextColor(0x99FFFFFF); captionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         captionView.setSingleLine(true); captionView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.START);
-        cp.leftMargin = p + dp(180); cp.rightMargin = p + dp(300); cp.bottomMargin = dp(14);
+        cp.leftMargin = p + dp(180); cp.rightMargin = p + dp(420); cp.bottomMargin = dp(14);
         root.addView(captionView, cp);
 
         // Bottom-right: USB debugging switch and self-update.
         LinearLayout pills = new LinearLayout(this);
         pills.setOrientation(LinearLayout.HORIZONTAL);
+        fixBtn = pill(() -> HomeFixer.makeDefault(this, this::refreshDefault));
         usbBtn = pill(this::toggleUsb);
         updBtn = pill(this::updateClicked);
-        pills.addView(usbBtn); pills.addView(updBtn);
+        pills.addView(fixBtn); pills.addView(usbBtn); pills.addView(updBtn);
         FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
         pl.rightMargin = dp(24); pl.bottomMargin = dp(8);
         root.addView(pills, pl);
@@ -203,7 +217,7 @@ public class Home extends Activity {
         root.addView(hiddenBtn, hbl);
         settingsBtn.setId(View.generateViewId());
         hiddenBtn.setNextFocusUpId(settingsBtn.getId());
-        usbBtn.setNextFocusUpId(settingsBtn.getId()); updBtn.setNextFocusUpId(settingsBtn.getId());
+        fixBtn.setNextFocusUpId(settingsBtn.getId()); usbBtn.setNextFocusUpId(settingsBtn.getId()); updBtn.setNextFocusUpId(settingsBtn.getId());
 
         hintView = new TextView(this);
         hintView.setTextColor(Color.WHITE); hintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -271,6 +285,14 @@ public class Home extends Activity {
         t.setBackground(bg); t.setText(text);
     }
 
+    void refreshDefault() {
+        boolean def = HomeFixer.isDefault(this);
+        if (def) HomeFixer.setWanted(this, true);
+        setPill(fixBtn, "Not default: fix", 0xCCB3402F);
+        fixBtn.setVisibility(def ? View.GONE : View.VISIBLE);
+        refreshUsb();
+    }
+
     // ------------------------------------------------------- USB debugging
 
     boolean usbOn() { return Settings.Global.getInt(getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 1; }
@@ -280,11 +302,17 @@ public class Home extends Activity {
         setPill(usbBtn, on ? "USB debug: ON" : "USB debug: OFF", on ? 0xCCB3402F : 0x99333D47);
     }
 
+    /** Needs WRITE_SECURE_SETTINGS. */
+    void setAdb(boolean on) {
+        Settings.Global.putInt(getContentResolver(), Settings.Global.ADB_ENABLED, on ? 1 : 0);
+        try { Settings.Global.putInt(getContentResolver(), "adb_wifi_enabled", on ? 1 : 0); } catch (Exception e) { /* optional */ }
+    }
+
     void toggleUsb() {
         boolean to = !usbOn();
+        prefs.edit().remove("adb_restore").apply();   // a manual choice wins
         try {
-            Settings.Global.putInt(getContentResolver(), Settings.Global.ADB_ENABLED, to ? 1 : 0);
-            try { Settings.Global.putInt(getContentResolver(), "adb_wifi_enabled", to ? 1 : 0); } catch (Exception e) { /* optional */ }
+            setAdb(to);
             Toast.makeText(this, "USB debugging " + (to ? "ON (DGO will not run)" : "OFF"), Toast.LENGTH_SHORT).show();
         } catch (SecurityException e) {
             Toast.makeText(this, "One-time setup from a computer: adb shell pm grant " + getPackageName()
@@ -357,14 +385,12 @@ public class Home extends Activity {
 
     /** Long-press on the gear. */
     void launcherMenu() {
-        boolean googleOn;
-        try { googleOn = pm.getApplicationInfo("com.google.android.tvlauncher", 0).enabled; }
-        catch (Exception e) { googleOn = false; }
-        final boolean gOn = googleOn;
-        final String[] opts = {gOn ? "Google TV home is the default (Mac: tvbox-home-switch custom)" : "Switch to Google TV home"};
+        final boolean def = HomeFixer.isDefault(this);
+        final String[] opts = {def ? "Switch to Google TV home" : "Make this the default home"};
         new AlertDialog.Builder(this).setTitle("Home").setItems(opts, (d, w) -> {
-            if (gOn) return;
-            Toast.makeText(this, "Choose Enable, then Accept, then press Home. To open this launcher again, use Custom Home in the app list.",
+            if (!def) { HomeFixer.makeDefault(this, this::refreshDefault); return; }
+            HomeFixer.setWanted(this, false);
+            Toast.makeText(this, "Choose Enable, then Accept, then press Home. To come back, open Custom Home in the app list.",
                 Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:com.google.android.tvlauncher")));
@@ -439,7 +465,22 @@ public class Home extends Activity {
         if (i == null) i = pm.getLaunchIntentForPackage(pkg);
         if (i == null) { Toast.makeText(this, "Cannot open " + pkg, Toast.LENGTH_SHORT).show(); return; }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try { startActivity(i); } catch (Exception e) { Toast.makeText(this, "Cannot open app", Toast.LENGTH_SHORT).show(); }
+        final Intent start = i;
+        if (!Arrays.asList(NO_ADB_APPS).contains(pkg) || !usbOn()) { start(start); return; }
+        try {
+            setAdb(false);
+            prefs.edit().putBoolean("adb_restore", true).apply();
+            refreshUsb();
+        } catch (SecurityException e) { /* no grant: open it anyway */ }
+        ui.postDelayed(() -> start(start), 300);
+    }
+
+    void start(Intent i) {
+        try { startActivity(i); }
+        catch (Exception e) {
+            Toast.makeText(this, "Cannot open app", Toast.LENGTH_SHORT).show();
+            restoreAdb.run();
+        }
     }
 
     List<String> read(String key) {
