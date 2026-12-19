@@ -475,6 +475,10 @@ public class Home extends Activity {
             it.label = String.valueOf(ri.loadLabel(pm));
             Drawable ban = ri.activityInfo.loadBanner(pm);
             if (ban == null) ban = ri.activityInfo.applicationInfo.loadBanner(pm);
+            if (ban == null) {   // bundled banner for apps that only ship an icon (res/drawable/banner_<pkg with _>)
+                int rid = res("banner_" + it.pkg.replace('.', '_'));
+                if (rid != 0) ban = getResources().getDrawable(rid, null);
+            }
             it.banner = ban != null;
             it.art = ban != null ? ban : ri.loadIcon(pm);
             items.put(it.pkg, it);
