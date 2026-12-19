@@ -53,6 +53,10 @@ class HomeFixer {
 
     /** Blocking. Returns null on success. USB debugging is put back the way it was (DGO needs it off). */
     private static String fix(Context c) {
+        synchronized (LocalAdb.class) { return fixLocked(c); }
+    }
+
+    private static String fixLocked(Context c) {
         boolean wasOff = Settings.Global.getInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 0) != 1;
         try {
             if (wasOff) Settings.Global.putInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 1);
@@ -71,7 +75,7 @@ class HomeFixer {
     }
 
     /** adbd takes a few seconds to listen after being switched on. */
-    private static LocalAdb connectRetrying(Context c) throws Exception {
+    static LocalAdb connectRetrying(Context c) throws Exception {
         for (int i = 0; ; i++) {
             try { return LocalAdb.connect(c); }
             catch (java.net.ConnectException e) { if (i >= 10) throw e; Thread.sleep(1000); }

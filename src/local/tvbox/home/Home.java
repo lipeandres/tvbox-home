@@ -52,6 +52,7 @@ public class Home extends Activity {
     ImageView bgBottom, bgTop;
     TextView captionView, hintView;
     View settingsBtn;
+    ImageView accountIcon;
     TextView usbBtn, updBtn, fixBtn;
     Updater.Release pending;   // newer release found, or null
     boolean updating;
@@ -118,6 +119,9 @@ public class Home extends Activity {
     @Override protected void onResume() {
         super.onResume();
         refresh(null);
+        showAvatar();
+        // Not while debugging is waiting to be restored after DGO: both would flip the switch.
+        if (Avatar.due(prefs) && !prefs.getBoolean("adb_restore", false)) updateAvatar(false);
         refreshUsb(); refreshUpdate(); refreshDefault();
         if (System.currentTimeMillis() - prefs.getLong("upd_checked", 0) > 6 * 3600 * 1000L) checkUpdate(false);
         pics = Wallpapers.list(this);
@@ -178,7 +182,8 @@ public class Home extends Activity {
         head.addView(date);
         View spacer = new View(this);
         head.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-        View account = iconButton(res("ic_account"), () -> openSettings(Settings.ACTION_SYNC_SETTINGS), null);
+        View account = iconButton(res("ic_account"), () -> openSettings(Settings.ACTION_SYNC_SETTINGS), () -> updateAvatar(true));
+        accountIcon = (ImageView) ((FrameLayout) account).getChildAt(0);
         settingsBtn = iconButton(res("ic_settings"), () -> openSettings(Settings.ACTION_SETTINGS), this::launcherMenu);
         head.addView(account);
         head.addView(settingsBtn);
@@ -231,6 +236,27 @@ public class Home extends Activity {
         root.addView(hintView, hl);
 
         setContentView(root);
+    }
+
+    void showAvatar() {
+        Bitmap photo = Avatar.circle(this, dp(44));
+        if (photo == null) return;
+        accountIcon.setPadding(0, 0, 0, 0);
+        accountIcon.setImageBitmap(photo);
+    }
+
+    /** byHand (long-press on the account button) says how it went. */
+    void updateAvatar(final boolean byHand) {
+        if (byHand) Toast.makeText(this, "Updating account photo\u2026", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            final boolean ok = Avatar.refresh(getApplicationContext());
+            ui.post(() -> {
+                showAvatar();
+                refreshUsb();
+                if (byHand) Toast.makeText(this, ok ? "Account photo updated" : "Could not get the account photo",
+                    Toast.LENGTH_SHORT).show();
+            });
+        }).start();
     }
 
     int res(String name) { return getResources().getIdentifier(name, "drawable", getPackageName()); }

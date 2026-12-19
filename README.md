@@ -15,3 +15,6 @@ DGO (and anything added to `NO_ADB_APPS`) gets debugging turned off when launche
 `./build.sh [install]` needs the Android SDK build tools and a signing key at `~/.android/tvbox-release.jks` (password in `~/.android/tvbox-release.pass`):
 `keytool -genkeypair -keystore ~/.android/tvbox-release.jks -alias tvbox -keyalg RSA -keysize 2048 -validity 36500`
 `./release.sh "notes"` publishes a new version through `gh`.
+
+## Account photo
+On boxes with `su` (userdebug builds) the account button shows your Google profile photo, refreshed daily or with a long-press. It is read through the box's own adb; other boxes keep the generic icon.
