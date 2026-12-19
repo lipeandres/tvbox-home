@@ -35,7 +35,7 @@ public class Home extends Activity {
     static final String[] HIDDEN_DEFAULT = {
         "local.tvbox.home", "local.tvbox.netflix", "com.google.android.tvlauncher", "com.xhsx.launcherstart",
         "com.charon.rocketfly", "com.liajt.appstore", "com.liajt.setkey", "com.rockchip.wfd",
-        "com.android.gallery3d", "com.example.hlauncher"};
+        "com.android.gallery3d", "com.example.hlauncher", "com.fel.devopts"};
 
     static class Item { String pkg; String label; Drawable art; boolean banner; }
 
@@ -47,7 +47,9 @@ public class Home extends Activity {
     long rotateMs = ROTATE_MS;
 
     ImageView bgBottom, bgTop;
-    TextView captionView, hiddenBtn;
+    TextView captionView, hintView;
+    View settingsBtn;
+    String moving;   // package currently being moved (move mode), or null
     GridLayout gridStream, gridUtils;
     List<String> stream = new ArrayList<>(), utils = new ArrayList<>(), hidden = new ArrayList<>();
     Map<String, Item> items = new HashMap<>();
@@ -107,7 +109,7 @@ public class Home extends Activity {
         if (pics.isEmpty() || System.currentTimeMillis() - last > REFETCH_MS) fetchPictures();
     }
 
-    @Override protected void onPause() { super.onPause(); ui.removeCallbacks(rotate); }
+    @Override protected void onPause() { super.onPause(); ui.removeCallbacks(rotate); endMove(); }
     @Override protected void onDestroy() { super.onDestroy(); unregisterReceiver(pkgChange); }
     @Override public void onBackPressed() { /* we are home: ignore */ }
 
@@ -147,25 +149,24 @@ public class Home extends Activity {
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.BOTTOM);
+        head.setClipChildren(false);
+        col.setClipChildren(false);
+        col.setClipToPadding(false);
         date.setPadding(dp(16), 0, 0, dp(6));
         head.addView(clock);
         head.addView(date);
-        col.addView(head);
+        View spacer = new View(this);
+        head.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        View account = iconButton(res("ic_account"), () -> openSettings(Settings.ACTION_SYNC_SETTINGS), null);
+        settingsBtn = iconButton(res("ic_settings"), () -> openSettings(Settings.ACTION_SETTINGS), this::launcherMenu);
+        head.addView(account);
+        head.addView(settingsBtn);
+        col.addView(head, new LinearLayout.LayoutParams(-1, -2));
 
         col.addView(heading("Streaming"));
         gridStream = grid(); col.addView(gridStream);
         col.addView(heading("Utilities"));
         gridUtils = grid(); col.addView(gridUtils);
-
-        hiddenBtn = new TextView(this);
-        hiddenBtn.setTextColor(0x99FFFFFF); hiddenBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        hiddenBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
-        hiddenBtn.setFocusable(true); hiddenBtn.setClickable(true);
-        hiddenBtn.setOnClickListener(v -> showHidden());
-        hiddenBtn.setOnFocusChangeListener((v, f) -> hiddenBtn.setTextColor(f ? Color.WHITE : 0x99FFFFFF));
-        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-2, -2);
-        hp.topMargin = dp(6);
-        col.addView(hiddenBtn, hp);
 
         sv.addView(col, new FrameLayout.LayoutParams(-1, -2));
         root.addView(sv, new FrameLayout.LayoutParams(-1, -1));
@@ -177,7 +178,68 @@ public class Home extends Activity {
         cp.leftMargin = p; cp.rightMargin = p; cp.bottomMargin = dp(14);
         root.addView(captionView, cp);
 
+        hintView = new TextView(this);
+        hintView.setTextColor(Color.WHITE); hintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        hintView.setPadding(dp(18), dp(8), dp(18), dp(8));
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(0xEE1B6FA8); pill.setCornerRadius(dp(20));
+        hintView.setBackground(pill);
+        hintView.setVisibility(View.GONE);
+        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        hl.topMargin = dp(10);
+        root.addView(hintView, hl);
+
         setContentView(root);
+    }
+
+    int res(String name) { return getResources().getIdentifier(name, "drawable", getPackageName()); }
+
+    View iconButton(int res, final Runnable click, final Runnable longClick) {
+        FrameLayout f = new FrameLayout(this);
+        f.setFocusable(true); f.setClickable(true);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL); bg.setColor(0x66000000);
+        f.setBackground(bg);
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(res);
+        int pad = dp(10);
+        iv.setPadding(pad, pad, pad, pad);
+        f.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        final GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL); ring.setStroke(dp(2), Color.WHITE);
+        f.setOnFocusChangeListener((v, focus) -> {
+            v.animate().scaleX(focus ? 1.15f : 1f).scaleY(focus ? 1.15f : 1f).setDuration(120).start();
+            v.setForeground(focus ? ring : null);
+        });
+        f.setOnClickListener(v -> click.run());
+        if (longClick != null) f.setOnLongClickListener(v -> { longClick.run(); return true; });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        lp.leftMargin = dp(12);
+        f.setLayoutParams(lp);
+        return f;
+    }
+
+    void openSettings(String action) {
+        try { startActivity(new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+        catch (Exception e) { Toast.makeText(this, "Cannot open settings", Toast.LENGTH_SHORT).show(); }
+    }
+
+    /** Long-press on the gear. */
+    void launcherMenu() {
+        boolean googleOn;
+        try { googleOn = pm.getApplicationInfo("com.google.android.tvlauncher", 0).enabled; }
+        catch (Exception e) { googleOn = false; }
+        final boolean gOn = googleOn;
+        final String[] opts = {gOn ? "Google TV home is the default (Mac: tvbox-home-switch custom)" : "Switch to Google TV home",
+            "Show hidden apps (" + hidden.size() + ")"};
+        new AlertDialog.Builder(this).setTitle("Home").setItems(opts, (d, w) -> {
+            if (w == 1) { showHidden(); return; }
+            if (gOn) return;
+            Toast.makeText(this, "Choose Enable, then Accept, then press Home. To open this launcher again, use Custom Home in the app list.",
+                Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:com.google.android.tvlauncher")));
+        }).show();
     }
 
     TextView heading(String s) {
@@ -223,9 +285,11 @@ public class Home extends Activity {
         }
 
         final GradientDrawable ring = new GradientDrawable();
-        ring.setStroke(dp(2), Color.WHITE); ring.setCornerRadius(dp(8));
+        final boolean mv = it.pkg.equals(moving);
+        ring.setStroke(dp(mv ? 4 : 2), mv ? 0xFF3FA7D6 : Color.WHITE); ring.setCornerRadius(dp(8));
+        final float zoom = mv ? 1.18f : 1.1f;
         f.setOnFocusChangeListener((v, focus) -> {
-            v.animate().scaleX(focus ? 1.1f : 1f).scaleY(focus ? 1.1f : 1f).setDuration(120).start();
+            v.animate().scaleX(focus ? zoom : 1f).scaleY(focus ? zoom : 1f).setDuration(120).start();
             v.setForeground(focus ? ring : null);
             v.setElevation(focus ? dp(8) : 0);
         });
@@ -290,6 +354,12 @@ public class Home extends Activity {
         stream = read("stream"); utils = read("utils"); hidden = read("hidden");
         stream.retainAll(items.keySet()); utils.retainAll(items.keySet()); hidden.retainAll(items.keySet());
         List<String> hd = Arrays.asList(HIDDEN_DEFAULT), sd = Arrays.asList(STREAM_DEFAULT);
+        if (!prefs.getBoolean("migrated_v2", false)) {   // v2 hides com.fel.devopts for existing layouts
+            for (String pkg : HIDDEN_DEFAULT) {
+                if (stream.remove(pkg) | utils.remove(pkg)) hidden.add(pkg);
+            }
+            prefs.edit().putBoolean("migrated_v2", true).apply();
+        }
         for (String pkg : items.keySet()) {
             if (stream.contains(pkg) || utils.contains(pkg) || hidden.contains(pkg)) continue;
             if (hd.contains(pkg)) hidden.add(pkg);
@@ -305,7 +375,6 @@ public class Home extends Activity {
         save();
         fill(gridStream, stream);
         fill(gridUtils, utils);
-        hiddenBtn.setText("Hidden apps (" + hidden.size() + ")");
         if (focusPkg != null) focus(focusPkg);
     }
 
@@ -318,30 +387,92 @@ public class Home extends Activity {
         ui.post(() -> {
             View v = gridStream.findViewWithTag(pkg);
             if (v == null) v = gridUtils.findViewWithTag(pkg);
-            if (v == null) v = hiddenBtn;
+            if (v == null) v = settingsBtn;
             v.requestFocus();
         });
     }
 
     void menu(final Item it) {
-        final boolean inStream = stream.contains(it.pkg);
-        final List<String> list = inStream ? stream : utils;
-        final String[] opts = {inStream ? "Move to Utilities" : "Move to Streaming",
-            "Move earlier", "Move later", "Hide", "App info"};
+        final String[] opts = {"Move", "Hide", "App info"};
         new AlertDialog.Builder(this).setTitle(it.label).setItems(opts, (d, which) -> {
-            int i = list.indexOf(it.pkg);
             switch (which) {
-                case 0: list.remove(it.pkg); (inStream ? utils : stream).add(it.pkg); break;
-                case 1: if (i > 0) Collections.swap(list, i, i - 1); break;
-                case 2: if (i < list.size() - 1) Collections.swap(list, i, i + 1); break;
-                case 3: list.remove(it.pkg); hidden.add(it.pkg); break;
-                case 4: startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:" + it.pkg))); return;
+                case 0: startMove(it); return;
+                case 1: stream.remove(it.pkg); utils.remove(it.pkg); hidden.add(it.pkg);
+                        save(); fill(gridStream, stream); fill(gridUtils, utils);
+                        settingsBtn.requestFocus(); return;
+                case 2: startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + it.pkg)));
             }
-            save(); fill(gridStream, stream); fill(gridUtils, utils);
-            hiddenBtn.setText("Hidden apps (" + hidden.size() + ")");
-            focus(it.pkg);
         }).show();
+    }
+
+    // ---------------------------------------------------------- move mode
+
+    void startMove(Item it) {
+        moving = it.pkg;
+        hintView.setText("Moving " + it.label + "   \u2190 \u2191 \u2193 \u2192 move   OK to finish");
+        hintView.setVisibility(View.VISIBLE);
+        fill(gridStream, stream); fill(gridUtils, utils);
+        focus(moving);
+    }
+
+    void endMove() {
+        if (moving == null) return;
+        String m = moving;
+        moving = null;
+        hintView.setVisibility(View.GONE);
+        save(); fill(gridStream, stream); fill(gridUtils, utils);
+        focus(m);
+    }
+
+    /** One D-pad step of move mode. */
+    void moveStep(int key) {
+        boolean inS = stream.contains(moving);
+        List<String> l = inS ? stream : utils;
+        int i = l.indexOf(moving), n = l.size(), col = i % COLS;
+        switch (key) {
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (i > 0) { l.remove(i); l.add(i - 1, moving); }
+                break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (i < n - 1) { l.remove(i); l.add(i + 1, moving); }
+                break;
+            case KeyEvent.KEYCODE_DPAD_UP:
+                if (i >= COLS) { l.remove(i); l.add(i - COLS, moving); }
+                else if (!inS) {          // top row of Utilities -> last row of Streaming
+                    utils.remove(i);
+                    int last = stream.isEmpty() ? 0 : ((stream.size() - 1) / COLS) * COLS;
+                    stream.add(Math.min(stream.size(), last + col), moving);
+                }
+                break;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if ((n - 1) / COLS > i / COLS) {   // a row exists below (maybe shorter)
+                    l.remove(i); l.add(Math.min(i + COLS, n - 1), moving);
+                } else if (inS) {                 // last row of Streaming -> first row of Utilities
+                    stream.remove(i);
+                    utils.add(Math.min(utils.size(), col), moving);
+                }
+                break;
+        }
+        save(); fill(gridStream, stream); fill(gridUtils, utils);
+        focus(moving);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (moving != null) {
+            int k = e.getKeyCode();
+            boolean dpad = k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT
+                || k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN;
+            boolean done = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER
+                || k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE;
+            if (dpad || done) {
+                if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                    if (dpad) moveStep(k); else endMove();
+                }
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(e);
     }
 
     void showHidden() {
